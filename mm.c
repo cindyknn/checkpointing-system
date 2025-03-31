@@ -250,8 +250,8 @@ mem_sbrk(intptr_t incr)
 	if (state->brk + incr < start || state->brk + incr > (char *)state->end)
 		return ((void *)-1);
 	state->brk += incr;
-	if (state->brk > state->end)
-	        sio_error("mm: out of memory\n");
+	if (state->brk > (char *)state->end)
+	        sio_error("mm: out of memory");
 	return (old_brk);
 }
 
