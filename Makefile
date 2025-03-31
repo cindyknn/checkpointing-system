@@ -30,7 +30,7 @@ $(TEST_APPS): %: %.o $(LIB)
 	$(CC) $< -L. -l$(LIBNAME) -Wl,-rpath='$$ORIGIN' -o $@
 
 $(TEST_APPS_REF): %_ref: %.o $(REFPATH)/$(LIB)
-	$(CC) $< -L$(REFPATH) -l$(LIBNAME) -Wl,-rpath='$$ORIGIN' -o $@
+	$(CC) $< -L$(REFPATH) -l$(LIBNAME) -Wl,-rpath=$(REFPATH) -o $@
 
 $(TEST_OBJ): %.o: %.c checkpoint.h
 	$(CC) $(CFLAGS) -c $< -o $@
