@@ -22,9 +22,6 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-///DEBUG
-#include <stdio.h>
-
 #include "checkpoint.h"
 #include "checkpoint_internal.h"
 #include "mm.h"
@@ -50,8 +47,8 @@
 struct range {
 	uintptr_t start;
 	uintptr_t end;
-	uint32_t crc32;
-	bool write_protect;
+	uint32_t  crc32;
+	bool	  write_protect;
 };
 
 // A doubly linked list of ranges
@@ -63,11 +60,11 @@ struct range_list {
 
 // The info parsed from a line about a range
 struct parsed_range {
-	struct range range; // The range from that line
-	bool  writable;     // Whether that range is writable
-	bool  library;	    // Whether the range is a part of this library
-	bool  heap;	    // Whether this range is on the heap
-	bool  stack;
+	struct range range;    // The range from that line
+	bool	     writable; // Whether that range is writable
+	bool	     library;  // Whether the range is a part of this library
+	bool	     heap;     // Whether this range is on the heap
+	bool	     stack;
 };
 
 struct file_info {
@@ -92,46 +89,37 @@ enum ckpt_state {
 
 // The global state for this library
 struct checkpoint_state {
-	int	   state;
-	long	   page_size; // The size of a page on this system
+	int	     state;
+	long	     page_size; // The size of a page on this system
 	struct range alt_stack;
-	uintptr_t  tls_addr;
+	uintptr_t    tls_addr;
 	struct range tls;
-	bool	   debug;
-	int	   period; // The period between checkpoints
-	char	  *prefix; // The prefix for the checkpoint files
-	uint64_t   epoch;  // The current epoch of the checkpointing system
-	uintptr_t  brk;
-	uintptr_t  stack;
+	bool	     debug;
+	int	     period; // The period between checkpoints
+	char	    *prefix; // The prefix for the checkpoint files
+	uint64_t     epoch;  // The current epoch of the checkpointing system
+	uintptr_t    brk;
+	uintptr_t    stack;
 	struct range_list all_ranges; // All ranges being tracked
 	struct range_list old_ranges;
 	struct range_list updated_ranges; // The ranges which have been
 					  // edited since last checkpoint
 	struct file_list files; // The files which the user's program has opened
-	ucontext_t checkpointer_uctx;
-	ucontext_t restore_uctx;
-	ucontext_t caller_uctx;
+	ucontext_t	 checkpointer_uctx;
+	ucontext_t	 restore_uctx;
+	ucontext_t	 caller_uctx;
 };
 
 // The header info in the checkpoint map file
 struct checkpoint_header {
-	int	    period;	// The period between checkpoints
-	uint64_t    epoch;	// The current epoch of the checkpointing system
-	uintptr_t   brk;	// The current brk of the program
-	uintptr_t   stack;	// The current stack of the program
-	int         range_cnt;	// The number of active ranges
-	int         file_cnt;	// The number of open files
-	int         maxfd;	// The maximum file descriptor in use
-	ucontext_t  uctx;	// The application context
-};
-
-// A modified memory range in the checkpoint data file.
-struct modified_range {
-	uintptr_t start;
-	uintptr_t end;
-	uint32_t crc32;
-	bool write_protect;
-	uint8_t data[];	// Data in this range
+	int	   period;    // The period between checkpoints
+	uint64_t   epoch;     // The current epoch of the checkpointing system
+	uintptr_t  brk;	      // The current brk of the program
+	uintptr_t  stack;     // The current stack of the program
+	int	   range_cnt; // The number of active ranges
+	int	   file_cnt;  // The number of open files
+	int	   maxfd;     // The maximum file descriptor in use
+	ucontext_t uctx;      // The application context
 };
 
 // Helper Functions:
@@ -140,7 +128,8 @@ static void  checkpointer(void);
 static int   internal_checkpoint(ucontext_t *ucp);
 static void *init_processor(struct parsed_range parsed, void *arg);
 static void *process_procmaps(void *(*processor)(struct parsed_range parsed,
-    void *arg), void *arg);
+				  void				    *arg),
+    void *arg);
 static void  restore_state(void);
 
 // Signal Handlers:
@@ -155,14 +144,15 @@ static void range_list_insert_tail(struct range range, struct range_list *next);
 static bool range_list_intersects(struct range_list *list, struct range range,
     struct range *intersection);
 static void range_list_move(struct range_list *to, struct range_list *from);
-///static void range_list_print(struct range_list *list);
+static void range_list_print(struct range_list *list);
 static void range_list_remove(struct range_list *range);
 
 // File List Functions:
 static void file_list_fill(struct file_list *files, int *file_cnt, int *maxfd);
 static void file_list_init(struct file_list *list);
-static void file_list_insert_tail(struct file_info *file, struct file_list *list);
-///static void file_list_print(struct file_list *list);
+static void file_list_insert_tail(struct file_info *file,
+    struct file_list				   *list);
+static void file_list_print(struct file_list *list);
 static void file_list_remove(struct file_list *file);
 
 // Dynamic symbol lookup:
@@ -173,7 +163,6 @@ struct checkpoint_state *state; // Global pointer to the shared state - read
 				// only after first allocated
 
 static sigset_t SIGPROF_set;
-///static sigset_t SIGSEGV_set;
 
 // Pointer to the open, close, and lseek system calls:
 static int (*openp)(const char *pathname, int flags, mode_t mode);
@@ -265,31 +254,34 @@ initialize_checkpointer(void)
 	if (state->page_size == -1)
 		sio_error("sysconf");
 
-	/* 
+	/*
 	 * Insert code here to create and initialize state->alt_stack.
 	 *
 	 * The alt stack should be allocated with mmap() and should be at least
 	 * SIGSTKSZ bytes in size and a multiple of the system's page size.
-	 * 
+	 *
 	 * The alt stack should not be write protected as it is used by the
 	 * library.
 	 */
+	// Page size align the alt stack size.
 	int size = SIGSTKSZ;
 	if (size % state->page_size != 0)
 		size = ((size / state->page_size) + 1) * state->page_size;
-	/// void *ptr = mmap((void *)state->alt_stack.start, size, PROT_READ | PROT_WRITE, MAP_PRIVATE, -1, 0); //alt_stack is not write protected so set prot = PROT_READ???
-	void *ptr = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+
+	// Allocate the alt stack using mmap().
+	void *ptr = mmap(NULL, size, PROT_READ | PROT_WRITE,
+	    MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
 	if (ptr == MAP_FAILED) {
-		///printf("errno %d\n", errno);
 		sio_error("mmap");
 	}
+	// Initialize the alt stack fields.
 	state->alt_stack.start = (uintptr_t)ptr;
 	state->alt_stack.end = state->alt_stack.start + size;
 	state->alt_stack.crc32 = 0;
-	///state->alt_stack.crc32 = crc32_bitwise((void *)state->alt_stack.start, size, 0);
+	// Make sure alt stack is not write protected.
 	state->alt_stack.write_protect = false;
 
-	asm volatile ("mov %%fs:0, %0" : "=r" (state->tls_addr));
+	asm volatile("mov %%fs:0, %0" : "=r"(state->tls_addr));
 	state->epoch = 0;
 
 	/*
@@ -316,52 +308,53 @@ initialize_checkpointer(void)
 		sio_error("sigempty");
 	if (sigaddset(&SIGPROF_set, SIGPROF) == -1)
 		sio_error("sigaddset");
-	///sigprocmask???
-	// sigprocmask(SIG_BLOCK, &SIGPROF_set, NULL); // Block SIGPROF before creating the context
 
-	/// // Initialize the SIGSEGV signal set.
-	///if (sigemptyset(&SIGSEGV_set) == -1)
-	///	sio_error("sigempty");
-	///if (sigaddset(&SIGSEGV_set, SIGSEGV) == -1)
-	///	sio_error("sigaddset");
-	
-	// Initialize state->checkpointer_uctx.
+	// Initialize state->checkpointer_uctx using mm_malloc().
 	if (getcontext(&state->checkpointer_uctx) < 0)
 		sio_error("getcontext");
 	state->checkpointer_uctx.uc_stack.ss_sp = mm_malloc(SIGSTKSZ);
 	if (state->checkpointer_uctx.uc_stack.ss_sp == NULL)
 		sio_error("mm_malloc checkpointer_uctx stack");
-	state->checkpointer_uctx.uc_stack.ss_size = SIGSTKSZ; ///uctx size???
-	state->checkpointer_uctx.uc_link = NULL; ///&state->caller_uctx?
+	state->checkpointer_uctx.uc_stack.ss_size = SIGSTKSZ;
+	state->checkpointer_uctx.uc_link = NULL;
+	// When running this context, block SIGPROF and run checkpointer()
+	// function.
 	state->checkpointer_uctx.uc_sigmask = SIGPROF_set;
 	makecontext(&state->checkpointer_uctx, (void (*)())checkpointer, 0);
 
 	process_procmaps(init_processor, NULL);
 
-	/* 
+	/*
 	 * Insert code here to perform sigaltstack() to set the alternate stack
 	 * for the signal handlers.
 	 */
+	// Create the stack_t struct to pass to sigaltstack() from the info in
+	// alt stack.
 	stack_t alt_stack;
 	alt_stack.ss_sp = (void *)state->alt_stack.start;
 	alt_stack.ss_flags = 0;
 	alt_stack.ss_size = state->alt_stack.end - state->alt_stack.start;
+	// Set the alternate stack for the signal handlers usign sigaltstack().
 	sigaltstack(&alt_stack, NULL);
 
 	/*
 	 * Insert code here to set up the signal handlers for SIGSEGV and
 	 * SIGPROF using sigaction().  The SIGSEGV handler should be set to
-	 * handle_sigsegv and the SIGPROF handler should be set to handle_timer. 
+	 * handle_sigsegv and the SIGPROF handler should be set to handle_timer.
 	 *
 	 * The SIGSEGV handler should have SIGPROF blocked.
 	 */
+	// Set up the SIGSEGV signal handler using sigaction(). It runs
+	// handle_sigsegv() function and has SIGPROF blocked.
 	static struct sigaction seg;
 	seg.sa_sigaction = handle_sigsegv;
 	seg.sa_flags = SA_RESTART | SA_ONSTACK | SA_SIGINFO;
 	seg.sa_mask = SIGPROF_set;
 	if (sigaction(SIGSEGV, &seg, NULL) < 0)
 		sio_error("sigaction error");
-	
+
+	// Set up the SIGPROF signal handler using sigaction(). It runs
+	// handle_timer() function.
 	static struct sigaction prof;
 	prof.sa_sigaction = handle_timer;
 	prof.sa_flags = SA_RESTART | SA_ONSTACK | SA_SIGINFO;
@@ -370,7 +363,6 @@ initialize_checkpointer(void)
 	if (sigaction(SIGPROF, &prof, NULL) < 0)
 		sio_error("sigaction error");
 
-	
 	bool restart = getenv("CKPT_RESTART") != NULL;
 	if (restart) {
 		/*
@@ -380,20 +372,21 @@ initialize_checkpointer(void)
 		 * least SIGSTKSZ bytes in size.
 		 *
 		 * SIGPROF should be blocked when this context is running, and
-		 * the context should run the restore_state function. 
+		 * the context should run the restore_state function.
 		 */
 
-		// Initialize state->restore_uctx.
+		// Initialize state->restore_uctx using mm_malloc().
 		if (getcontext(&state->restore_uctx) < 0)
 			sio_error("getcontext");
 		state->restore_uctx.uc_stack.ss_sp = mm_malloc(SIGSTKSZ);
 		if (state->restore_uctx.uc_stack.ss_sp == NULL)
-		sio_error("mm_malloc restore_uctx stack");
+			sio_error("mm_malloc restore_uctx stack");
 		state->restore_uctx.uc_stack.ss_size = SIGSTKSZ;
 		state->restore_uctx.uc_link = NULL;
+		// When running this context, block SIGPROF and run
+		// restore_state() function.
 		state->restore_uctx.uc_sigmask = SIGPROF_set;
 		makecontext(&state->restore_uctx, (void (*)())restore_state, 0);
-
 
 		setcontext(&state->restore_uctx);
 	} else if (state->period != 0) {
@@ -424,7 +417,7 @@ checkpointer(void)
 		if (internal_checkpoint(&state->caller_uctx) != 0)
 			sio_error("checkpoint failed");
 		if (swapcontext(&state->checkpointer_uctx,
-		    &state->caller_uctx) == -1)
+			&state->caller_uctx) == -1)
 			sio_error("swapcontext");
 	}
 }
@@ -446,12 +439,13 @@ checkpoint(void)
 
 	// Do not checkpoint if periodic checkpoints are enabled.
 	if (state->period != 0) {
-		sio_puts("Manual checkpoint canceled: periodic checkpoints are enabled\n");
+		sio_puts(
+		    "Manual checkpoint canceled: periodic checkpoints are enabled\n");
 		return (-1);
 	}
 
 	/*
-	 * Insert code here to block the appropriate signals. 
+	 * Insert code here to block the appropriate signals.
 	 */
 	// Initialize the SIGPROF signal set.
 	if (sigemptyset(&set) == -1)
@@ -462,16 +456,15 @@ checkpoint(void)
 	if (sigprocmask(SIG_BLOCK, &set, &old_set) == -1)
 		sio_error("sigprocmask");
 
-
-    if (swapcontext(&state->caller_uctx, &state->checkpointer_uctx) == -1)
+	if (swapcontext(&state->caller_uctx, &state->checkpointer_uctx) == -1)
 		sio_error("swapcontext");
 
 	/*
 	 * We can arrive here via either a normal return from getcontext() or
 	 * an exceptional return triggered by setcontext() in restore_state().
 	 */
-    if (state->state == STATE_RESTARTING)
-        state->state = STATE_APPLICATION;
+	if (state->state == STATE_RESTARTING)
+		state->state = STATE_APPLICATION;
 	else
 		sio_assert(state->state == STATE_APPLICATION);
 
@@ -482,7 +475,6 @@ checkpoint(void)
 	// Restore the original signal mask.
 	if (sigprocmask(SIG_SETMASK, &old_set, &set) == -1)
 		sio_error("sigprocmask");
-
 
 	sio_puts("Manual checkpoint complete\n");
 
@@ -528,7 +520,7 @@ write_map_file(char *prefix, uint64_t epoch, ucontext_t *ucp,
 	memcpy(&header.uctx, ucp, sizeof(header.uctx));
 	int range_cnt = 0;
 	for (struct range_list *curr = all_ranges->next; curr != all_ranges;
-	    curr = curr->next)
+	     curr = curr->next)
 		range_cnt++;
 	header.range_cnt = range_cnt;
 	header.file_cnt = file_cnt;
@@ -539,7 +531,7 @@ write_map_file(char *prefix, uint64_t epoch, ucontext_t *ucp,
 
 	// Write the ranges into the map file.
 	for (struct range_list *curr = all_ranges->next; curr != all_ranges;
-	    curr = curr->next) {
+	     curr = curr->next) {
 		sio_assert((curr->range.start & (state->page_size - 1)) == 0);
 		sio_assert((curr->range.end & (state->page_size - 1)) == 0);
 
@@ -551,7 +543,7 @@ write_map_file(char *prefix, uint64_t epoch, ucontext_t *ucp,
 
 	// Write the file info into the map file.
 	for (struct file_list *curr = files->next; curr != files;
-	    curr = curr->next) {
+	     curr = curr->next) {
 		if (write(mapfd, curr->file, sizeof(struct file_info)) == -1)
 			sio_error("write file");
 	}
@@ -578,22 +570,8 @@ write_data_file(char *prefix, uint64_t epoch, struct range_list *all_ranges,
 	 */
 	(void)all_ranges;
 
-	// ///BLOCK SIGSEGV???
-	// sigset_t set, old_set;
-	// // Initialize the SIGSEGV signal set.
-	// if (sigemptyset(&set) == -1)
-	// 	sio_error("sigempty");
-	// if (sigaddset(&set, SIGSEGV) == -1)
-	// 	sio_error("sigaddset");
-	// // Block SIGSEGV set and save old signal set to old_set.
-	// if (sigprocmask(SIG_BLOCK, &set, &old_set) == -1)
-	// 	sio_error("sigprocmask");
-
-
-	///To verify that an updated range is still allocated, check if it still exists in state->all_ranges.
-	///Is this accounted for somewhere else???: 2 cases- The data files for (the 0th epoch) & (right after a restart) will contain all of the write-enabled data within the application.
-
-	// Data file name, 27 = length of ".data." + longest length of epoch (20) + terminator.
+	// Data file name, 27 = length of ".data." + longest length of epoch
+	// (20) + terminator.
 	char *datafilename = mm_malloc(strlen(prefix) + 27);
 	if (datafilename == NULL)
 		sio_error("mm_malloc datafilename");
@@ -601,28 +579,23 @@ write_data_file(char *prefix, uint64_t epoch, struct range_list *all_ranges,
 	strcat(datafilename, ".data.");
 	sio_ultoa(epoch, datafilename + strlen(datafilename), 10);
 
-	int datafd = openp(datafilename, O_WRONLY | O_TRUNC | O_CREAT, 0600); // 0600 = owner had read + write access.
+	// Open the data file for writing.
+	int datafd = openp(datafilename, O_WRONLY | O_TRUNC | O_CREAT,
+	    0600); // 0600 = owner had read + write access.
 	if (datafd == -1)
 		sio_error("open datafilename");
 
 	mm_free(datafilename);
 
-	///DEBUG: UNBLOCK SIGSEGV???
-	// sigset_t set, old_set;
-	// if (sigemptyset(&set) == -1)
-	// 	sio_error("sigempty");
-	// if (sigaddset(&set, SIGSEGV) == -1)
-	// 	sio_error("sigaddset");
-	// sigprocmask(SIG_BLOCK, &set, &old_set); // Unblock SIGPROF after writing the data file.
-	
-	// Write the ranges into the map file.
+	// Write the ranges into the data file.
 	struct range_list *next;
-	for (struct range_list *curr = updated_ranges->next; curr != updated_ranges;) {
+	for (struct range_list *curr = updated_ranges->next;
+	     curr != updated_ranges;) {
 		next = curr->next;
 
 		struct range overlap;
-	///for (struct range_list *curr = updated_ranges->next; curr != updated_ranges; curr = curr->next) {
-		// Skip deallocated ranges by checking if it still exists in all_ranges.
+		// Skip deallocated ranges by checking if it still exists in
+		// all_ranges.
 		if (!range_list_intersects(all_ranges, curr->range, &overlap)) {
 			range_list_remove(curr);
 			mm_free(curr);
@@ -630,44 +603,19 @@ write_data_file(char *prefix, uint64_t epoch, struct range_list *all_ranges,
 			continue;
 		}
 
-		///OVERLAP WRITE NOT CURR->RANGE!!
+		// Check if the size of the overlap range is page aligned.
 		sio_assert((overlap.start & (state->page_size - 1)) == 0);
 		sio_assert((overlap.end & (state->page_size - 1)) == 0);
 		if ((overlap.end - overlap.start) % state->page_size != 0)
 			sio_error("range is not a multiple of page size");
 
-		// struct modified_range *range = (struct modified_range *)mm_malloc(sizeof(struct modified_range) + (curr->range.end - curr->range.start));
-		// if (range == NULL)
-		// 	sio_error("mm_malloc modified_range");
-
-		struct range range;
-		range.start = overlap.start;
-		range.end = overlap.end;
-		///range.crc32 = crc32_bitwise((void *)curr->range.start, curr->range.end - curr->range.start, 0);
-		range.crc32 = overlap.crc32;
-		range.write_protect = overlap.write_protect;
-		
-		// Copy the data from the memory range.
-		/// uint8_t data[range.end - range.start]; 
-		// memcpy(range.data, (void *)(curr->range.start), range.end - range.start);
-		/// range.data = data; ///CHECK WHAT TO PUT INTO DATA FIELD???
-		
-		if (write(datafd, &range, sizeof(range)) == -1)
+		// Write the overlap range and the data byte array into the data
+		// file.
+		if (write(datafd, &overlap, sizeof(overlap)) == -1)
 			sio_error("write range");
-
-		if (write(datafd, (void *)(range.start), range.end - range.start) == -1)
+		if (write(datafd, (void *)(overlap.start),
+			overlap.end - overlap.start) == -1)
 			sio_error("write range");
-
-		/// FIX!! RS doesnt write by page
-		// for (char *dest = (char *)range.start;
-		//     dest != (char *)range.end; dest += state->page_size) {
-
-		// 	ssize_t bytes_read = write(datafd, dest, state->page_size);
-		// 	if (bytes_read < 0)
-		// 		sio_error("read buf");
-		// 	if (bytes_read < (ssize_t)state->page_size)
-		// 		sio_error("short read buf");
-		// }
 
 		// Remove current range_list from updated_ranges.
 		if (overlap.end < curr->range.end) {
@@ -676,15 +624,10 @@ write_data_file(char *prefix, uint64_t epoch, struct range_list *all_ranges,
 			range_list_remove(curr);
 			mm_free(curr);
 			curr = next;
-		}		
-
+		}
 	}
 
 	closep(datafd);
-
-	// ///DEBUG: Unblock SIGSEGV???
-	// sigprocmask(SIG_SETMASK, &old_set, &set); // Restore the original signal mask.
-
 }
 
 /**
@@ -700,7 +643,16 @@ static int
 internal_checkpoint(ucontext_t *ucp)
 {
 	struct range_list *next, tmp;
-	struct range	    overlap;
+	struct range	   overlap;
+	sigset_t	   set, old_set;
+
+	// Block SIGINT while checkpointing.
+	if (sigemptyset(&set) == -1)
+		sio_error("sigemptyset");
+	if (sigaddset(&set, SIGINT) == -1)
+		sio_error("sigaddset");
+	if (sigprocmask(SIG_BLOCK, &set, &old_set) == -1)
+		sio_error("sigprocmask");
 
 	sio_assert(state->state == STATE_APPLICATION);
 	state->state = STATE_CHECKPOINTING;
@@ -713,7 +665,8 @@ internal_checkpoint(ucontext_t *ucp)
 	 * Build current range lists in state->all_ranges and
 	 * state->updated_ranges.
 	 */
-	process_procmaps(checkpoint_processor, NULL); // Updates all ranges, adds new ranges to it if needed.
+	process_procmaps(checkpoint_processor,
+	    NULL); // Updates all ranges, adds new ranges to it if needed.
 
 	/*
 	 * The alt_stack and tls regions are not write-protected, so we must
@@ -732,8 +685,8 @@ internal_checkpoint(ucontext_t *ucp)
 		next = curr->next;
 
 		// Skip inactive ranges.
-		if (!range_list_intersects(&state->all_ranges,
-		    curr->range, &overlap)) {
+		if (!range_list_intersects(&state->all_ranges, curr->range,
+			&overlap)) {
 			range_list_remove(curr);
 			mm_free(curr);
 			curr = next;
@@ -745,9 +698,10 @@ internal_checkpoint(ucontext_t *ucp)
 			 * Insert code here to mprotect the overlap memory
 			 * region.
 			 */
-			if (mprotect((void *)overlap.start, (overlap.end - overlap.start), PROT_READ) == -1)
+			// Mprotect() the overlap range to read-only.
+			if (mprotect((void *)overlap.start,
+				(overlap.end - overlap.start), PROT_READ) == -1)
 				sio_error("mprotect");
-
 		}
 
 		if (overlap.end < curr->range.end) {
@@ -770,16 +724,21 @@ internal_checkpoint(ucontext_t *ucp)
 	// Update the epoch.
 	state->epoch++;
 	state->state = STATE_APPLICATION;
+
+	// Restore the signal mask.
+	if (sigprocmask(SIG_SETMASK, &old_set, NULL) == -1)
+		sio_error("sigprocmask");
+
 	return (0);
 }
 
 /**
  * @brief Reads the .map checkpoint file.
  *
- * Restores the program state from the map file by reading the checkpoint header,
- * memory ranges, and file information. Updates the global state with the restored
- * values and reopens files as needed. Ensures that the memory ranges and file
- * descriptors are properly restored to their original state.
+ * Restores the program state from the map file by reading the checkpoint
+ * header, memory ranges, and file information. Updates the global state with
+ * the restored values and reopens files as needed. Ensures that the memory
+ * ranges and file descriptors are properly restored to their original state.
  *
  * @param prefix The prefix for the checkpoint files.
  */
@@ -797,20 +756,15 @@ read_map_file(const char *prefix)
 	strcpy(mapfilename, prefix);
 	strcat(mapfilename, ".map");
 
+	// Open the map file for reading.
 	int mapfd = openp(mapfilename, O_RDONLY, 0);
 	if (mapfd == -1)
 		sio_error("open mapfilename");
 
 	mm_free(mapfilename);
 
-	// range_list_init(&state->all_ranges);
-	// range_list_init(&state->updated_ranges);
-	// file_list_init(&state->files);
-
-	/* Restores the program state from the map file by reading the checkpoint header,
- * memory ranges, and file information. Updates the global state with the restored
- * values and reopens files as needed. Ensures that the memory ranges and file
- * descriptors are properly restored to their original state.*/
+	// Read the checkpoint header and update the global state with the
+	// restored values.
 	struct checkpoint_header header;
 	if (read(mapfd, &header, sizeof(header)) != sizeof(header)) {
 		sio_error("read header failed");
@@ -818,16 +772,18 @@ read_map_file(const char *prefix)
 	state->period = header.period;
 	state->epoch = header.epoch;
 	state->brk = header.brk;
+	// Update the memory brk.
 	if (brk((void *)header.brk))
 		sio_error("brk");
 	state->stack = header.stack;
-	///state->caller_uctx = header.uctx;
+	// memcpy() the header's uctx to caller_uctx.
 	memcpy(&state->caller_uctx, &header.uctx, sizeof(header.uctx));
 
-	// Restore the entire application memory at the time of the checkpoint: Read and process each of the ranges from the map file.
+	// Restore the entire application memory to its original state.
 	for (int i = 0; i < header.range_cnt; i++) {
 		struct range range;
 
+		// Read and process each of the ranges.
 		ssize_t bytes_read = read(mapfd, &range, sizeof(range));
 		if (bytes_read == -1)
 			sio_error("read range");
@@ -835,47 +791,42 @@ read_map_file(const char *prefix)
 			break;
 		if (bytes_read < (ssize_t)sizeof(range))
 			sio_error("short read range");
-	
+
 		sio_assert((range.start & (state->page_size - 1)) == 0);
 		sio_assert((range.end & (state->page_size - 1)) == 0);
 		if ((range.end - range.start) % state->page_size != 0)
 			sio_error("range is not a multiple of page size");
 
-		///NEED CHECK WRITE_PROT???
-		/// if (range.write_protect) {
-			// if (mprotect((void *)range.start, (ssize_t)sizeof(range), PROT_READ) == -1) {
-			// 	sio_error("mprotect read only");
-			// }
-		// }
+		// Insert the range back into all_ranges.
 		range_list_insert(&state->all_ranges, range);
-		// if (range.write_protect)
-		// 	range_list_insert(&state->updated_ranges, range);
-
 	}
 
 	/*
-	* Note that you will need to use dup2(2) in order to get the
-	* Files to be reopened with the same file descriptors they
-	* had at the checkpoint.
-	*/
-	// Restore the files that were open at the time of the checkpoint, including the offset within those files.
+	 * Note that you will need to use dup2(2) in order to get the
+	 * Files to be reopened with the same file descriptors they
+	 * had at the checkpoint.
+	 */
+	// Restore the files that were open at the time of the checkpoint.
 	for (int i = 0; i < header.file_cnt; i++) {
-		struct file_info *file = (struct file_info *)mm_malloc(sizeof(struct file_info));
-		
-		ssize_t bytes_read = read(mapfd, file, sizeof(struct file_info));
+		struct file_info *file = (struct file_info *)mm_malloc(
+		    sizeof(struct file_info));
+
+		// Read and process each of the files.
+		ssize_t bytes_read = read(mapfd, file,
+		    sizeof(struct file_info));
 		if (bytes_read == -1)
 			sio_error("read file");
 		if (bytes_read == 0)
 			break;
 		if (bytes_read < (ssize_t)sizeof(file))
 			sio_error("short read file");
-	
+
 		// Reopen the file with the same flags and offset.
-		int fd = openp(file->name, file->flags | O_APPEND, 0); 
+		int fd = openp(file->name, file->flags | O_APPEND, 0);
 		if (fd == -1) {
 			sio_error("open file");
 		}
-		// Special case: if file->fd = mapfd.
+		// Special case: if file->fd = mapfd, open a new mapfd.
 		if (file->fd == mapfd) {
 			int newmapfd = dup(mapfd);
 			if (newmapfd == -1) {
@@ -885,22 +836,25 @@ read_map_file(const char *prefix)
 		}
 		// Duplicate the file descriptor to the original one.
 		if (dup2(fd, file->fd) == -1) {
-			sio_error("dup2");	
-		} 
-		lseekp(file->fd, file->offset, SEEK_SET); // Set the offset to the saved value.
-		///FTRUNCATE???
+			sio_error("dup2");
+		}
+		// Set the offset to the saved value.
+		lseekp(file->fd, file->offset, SEEK_SET);
+		// In writable files, delete everything from offset to end of
+		// file using ftruncate().
 		if (file->flags & O_WRONLY) {
 			if (ftruncate(file->fd, file->offset) != 0)
 				sio_error("ftruncate");
 		}
+		// Insert the file info back into files.
 		file_list_insert_tail(file, &state->files);
+
+		// If fd is not the same as file->fd, close fd.
 		if (fd != file->fd)
 			closep(fd);
 	}
 
 	closep(mapfd);
-
-
 }
 
 /**
@@ -949,7 +903,7 @@ read_data_file(const char *prefix, uint64_t epoch,
 			break;
 		if (bytes_read < (ssize_t)sizeof(range))
 			sio_error("short read range");
-	
+
 		sio_assert((range.start & (state->page_size - 1)) == 0);
 		sio_assert((range.end & (state->page_size - 1)) == 0);
 
@@ -966,7 +920,8 @@ read_data_file(const char *prefix, uint64_t epoch,
 		 * range.
 		 */
 		if ((range_list_intersects(loaded_ranges, range, &overlap) &&
-		    overlap.start == range.start && overlap.end == range.end) ||
+			overlap.start == range.start &&
+			overlap.end == range.end) ||
 		    !range_list_intersects(&state->all_ranges, range, NULL)) {
 			if (lseekp(datafd, range.end - range.start, SEEK_CUR) ==
 			    -1) {
@@ -980,7 +935,7 @@ read_data_file(const char *prefix, uint64_t epoch,
 		 * loaded.
 		 */
 		for (char *dest = (char *)range.start;
-		    dest != (char *)range.end; dest += state->page_size) {
+		     dest != (char *)range.end; dest += state->page_size) {
 			page.start = (uintptr_t)dest;
 			page.end = (uintptr_t)dest + state->page_size;
 
@@ -991,9 +946,9 @@ read_data_file(const char *prefix, uint64_t epoch,
 			 */
 			if (range_list_intersects(loaded_ranges, page, NULL) ||
 			    !range_list_intersects(&state->all_ranges, page,
-			    NULL)) {
+				NULL)) {
 				if (lseekp(datafd, state->page_size,
-				    SEEK_CUR) == -1)
+					SEEK_CUR) == -1)
 					sio_error("lseek");
 				continue;
 			}
@@ -1007,15 +962,16 @@ read_data_file(const char *prefix, uint64_t epoch,
 			if (page.start >= state->brk &&
 			    page.end <= state->stack &&
 			    !range_list_intersects(&state->old_ranges, page,
-			    NULL)) {
+				NULL)) {
 				if (mprotect((void *)page.start,
-				    state->page_size,
-				    PROT_READ | PROT_WRITE) == -1) {
+					state->page_size,
+					PROT_READ | PROT_WRITE) == -1) {
 					void *ptr = mmap((void *)page.start,
 					    state->page_size,
 					    PROT_READ | PROT_WRITE,
 					    MAP_FIXED | MAP_ANONYMOUS |
-					    MAP_PRIVATE, -1, 0);
+						MAP_PRIVATE,
+					    -1, 0);
 					if (ptr == MAP_FAILED)
 						sio_error("MAP_FIXED failed");
 				}
@@ -1048,7 +1004,7 @@ read_data_file(const char *prefix, uint64_t epoch,
 static void
 restore_state(void)
 {
-	struct range_list loaded_ranges;
+	struct range_list loaded_ranges, *next;
 
 	sio_assert(state->state == STATE_INITIALIZING);
 	state->state = STATE_RESTARTING;
@@ -1065,8 +1021,29 @@ restore_state(void)
 	for (uint64_t epoch = state->epoch; epoch <= state->epoch; epoch--)
 		read_data_file(state->prefix, epoch, &loaded_ranges);
 
+	/**
+	 * Ensure that all loaded data will be included in the first checkpoint
+	 * after a restart.
+	 *
+	 * Remove the special ranges, alt_stack and tls, from the range list,
+	 * before moving it to updated_ranges. The special ranges will be
+	 * reintroduced into updated_ranges on the next call to
+	 * internal_checkpoint().
+	 */
+	for (struct range_list *curr = loaded_ranges.next;
+	     curr != &loaded_ranges; curr = next) {
+		next = curr->next;
+		if (curr->range.start == state->alt_stack.start &&
+		    curr->range.end == state->alt_stack.end)
+			range_list_remove(curr);
+		else if (curr->range.start == state->tls.start &&
+		    curr->range.end == state->tls.end)
+			range_list_remove(curr);
+	}
+	range_list_move(&state->updated_ranges, &loaded_ranges);
+
 	for (struct range_list *curr = state->all_ranges.next;
-	    curr != &state->all_ranges; curr = curr->next) {
+	     curr != &state->all_ranges; curr = curr->next) {
 		if (!curr->range.write_protect)
 			continue;
 
@@ -1076,7 +1053,10 @@ restore_state(void)
 		 * current range and store it in crc32 to compare against
 		 * the stored value.
 		 */
-		crc32 = crc32_bitwise((void *)curr->range.start, curr->range.end - curr->range.start, 0);
+		// Calculate the CRC32 bitwise of the current range and store it
+		// in crc32.
+		crc32 = crc32_bitwise((void *)curr->range.start,
+		    curr->range.end - curr->range.start, 0);
 
 		sio_assert(crc32 == curr->range.crc32);
 	}
@@ -1086,8 +1066,9 @@ restore_state(void)
 
 	if (state->period != 0) {
 		/*
-		 * Insert code here to set the timer for periodic checkpoints. 
+		 * Insert code here to set the timer for periodic checkpoints.
 		 */
+		// Set the timer for periodic checkpoints.
 		const struct itimerval checkpoint_interval = {
 			{ .tv_sec = state->period, .tv_usec = 0 },
 			{ .tv_sec = state->period, .tv_usec = 0 }
@@ -1095,7 +1076,6 @@ restore_state(void)
 
 		if (setitimer(ITIMER_PROF, &checkpoint_interval, NULL) == -1)
 			sio_error("setitimer");
-
 	}
 
 	state->caller_uctx.uc_mcontext.fpregs =
@@ -1173,7 +1153,6 @@ process_procmaps(void *(*processor)(struct parsed_range parsed, void *arg),
 	if (bytes_read == -1)
 		sio_error("rio_readlineb");
 
-
 	while (bytes_read != 0) {
 		struct parsed_range parsed = line_parser(line);
 
@@ -1207,7 +1186,8 @@ init_processor(struct parsed_range parsed, void *arg)
 	// The alt_stack and tls regions are not write-protected, as they will
 	// be added to the updated ranges in internal_checkpoint().
 	if (parsed.writable && !parsed.library) {
-		if (parsed.range.start < mm_end() && parsed.range.end > mm_start()) {
+		if (parsed.range.start < mm_end() &&
+		    parsed.range.end > mm_start()) {
 			// Contains the mm region
 			if (parsed.range.start < mm_start()) {
 				struct parsed_range pr1 = parsed;
@@ -1219,21 +1199,21 @@ init_processor(struct parsed_range parsed, void *arg)
 				pr2.range.start = mm_end();
 				arg = init_processor(pr2, arg);
 			}
-		} else if (parsed.range.start <= state->tls_addr && state->tls_addr < parsed.range.end) {
+		} else if (parsed.range.start <= state->tls_addr &&
+		    state->tls_addr < parsed.range.end) {
 			// Contains TLS and does not contain the mm region
-			state->tls = (struct range){ parsed.range.start, parsed.range.end, 0, false };			
+			state->tls = (struct range) { parsed.range.start,
+				parsed.range.end, 0, false };
 			range_list_insert(&state->all_ranges, state->tls);
 		} else {
-			parsed.range.write_protect = !(parsed.range.start <= state->alt_stack.start && 
-				parsed.range.end >= state->alt_stack.end);
-			
-			///DEBUG
-			// printf("parsed.range = %p \n", &parsed.range);
-			// printf("all_ranges = %p \n", &state->all_ranges);
+			parsed.range.write_protect = !(
+			    parsed.range.start <= state->alt_stack.start &&
+			    parsed.range.end >= state->alt_stack.end);
 
 			range_list_insert(&state->all_ranges, parsed.range);
-		    if (parsed.range.write_protect)
-				range_list_insert(&state->updated_ranges, parsed.range);	    
+			if (parsed.range.write_protect)
+				range_list_insert(&state->updated_ranges,
+				    parsed.range);
 		}
 	}
 
@@ -1265,6 +1245,11 @@ checkpoint_processor(struct parsed_range parsed, void *arg)
 		 * write_protect will be inherited from the entry in old_ranges.
 		 */
 		range_list_insert(&state->all_ranges, overlap);
+		if (parsed.range.start < overlap.start) {
+			struct parsed_range pr1 = parsed;
+			pr1.range.end = overlap.start;
+			arg = checkpoint_processor(pr1, arg);
+		}
 		if (overlap.end < parsed.range.end) {
 			struct parsed_range pr = parsed;
 			pr.range.start = overlap.end;
@@ -1303,28 +1288,35 @@ handle_sigsegv(int sig, siginfo_t *info, void *ucontext)
 	state->state = STATE_CHECKPOINTING;
 
 	/*
- 	 * Insert code here to determine if the faulting address is within a
+	 * Insert code here to determine if the faulting address is within a
 	 * range that is in the all_ranges list.  If it is, then call
 	 * mprotect(2) to restore write access to the page and insert the
 	 * page into the update_ranges list and return.
 	 */
+	// Create a range struct from the faulting address in info.
 	struct range range;
-	void *addr = info->si_addr;
-	addr = (void *)((uintptr_t)(addr) & ~(state->page_size-1)); // Round down to start of page.
+	void	    *addr = info->si_addr;
+	addr = (void *)((uintptr_t)(addr) &
+	    ~(state->page_size - 1)); // Round down to start of page.
 	range.start = (uintptr_t)addr;
 	range.end = (uintptr_t)(addr) + state->page_size;
-	range.crc32 = crc32_bitwise((void *)range.start, range.end - range.start, 0);
+	range.crc32 = crc32_bitwise((void *)range.start,
+	    range.end - range.start, 0);
 	range.write_protect = true;
-	
+
+	// Check if the faulting address is within a range in all_ranges.
 	if (range_list_intersects(&state->all_ranges, range, NULL)) {
 		sio_assert(info->si_code == SEGV_ACCERR);
-		if (mprotect((void *)range.start, state->page_size, PROT_READ | PROT_WRITE) == -1)
+		// Call mprotect() to restore write access to the page.
+		if (mprotect((void *)range.start, state->page_size,
+			PROT_READ | PROT_WRITE) == -1)
 			sio_error("mprotect");
+		// Insert the page into update_ranges and return.
 		range_list_insert(&state->updated_ranges, range);
 		state->state = STATE_APPLICATION;
 		return;
 	}
-	
+
 	/*
 	 * Restore SIGSEGV to its default behavior so that a write access to
 	 * either an invalid or (truly) read-only region generates a SIGSEGV
@@ -1379,23 +1371,19 @@ handle_timer(int sig, siginfo_t *info, void *ucontext)
 static void
 range_list_copy(struct range_list *to, struct range_list *from)
 {
-	/* 
+	/*
 	 * Insert code here to copy the range list from the source to the
 	 * destination.
 	 */
-	// Create a deep copy of the range_list "from" using mm_malloc().
-	// to = (struct range_list *)mm_malloc(sizeof(struct range_list));
-	// if (to == NULL)
-	// 	sio_error("mm_malloc range_list_copy");
+	// Create a deep copy of the range_list "from".
 	range_list_init(to);
 
-	for (struct range_list *curr = from->next; curr != from; curr = curr->next) {
+	for (struct range_list *curr = from->next; curr != from;
+	     curr = curr->next) {
+		// Create a new range_list for the current range and insert it
+		// into "to".
 		range_list_insert_tail(curr->range, to);
 	}
-	/// to->range = from->range;
-	/// to->prev = from->prev;
-	/// to->next = from->next;
-
 }
 
 /**
@@ -1411,10 +1399,8 @@ range_list_init(struct range_list *list)
 	/*
 	 * Insert code here to initialize the range list.
 	 */
-	// Initialize the dummy head for circular doubly linked list.
-	// list = (struct range_list *)mm_malloc(sizeof(struct range_list));
-	// if (list == NULL)
-	// 	sio_error("mm_malloc range_list_init");
+	// Initialize the circular doubly linked list dummy head for the range
+	// list.
 	list->prev = list;
 	list->next = list;
 }
@@ -1433,11 +1419,14 @@ range_list_insert_tail(struct range range, struct range_list *where)
 	/*
 	 * Insert code here to make range the predecessor of where.
 	 */
-	struct range_list *newrange = (struct range_list *)mm_malloc(sizeof(struct range_list));
+	// Create a new range_list for "range".
+	struct range_list *newrange = (struct range_list *)mm_malloc(
+	    sizeof(struct range_list));
 	if (newrange == NULL)
 		sio_error("mm_malloc range_list_insert_tail");
 	newrange->range = range;
 
+	// Insert it to the tail of the list "where".
 	struct range_list *tail = where->prev;
 	tail->next = newrange;
 	where->prev = newrange;
@@ -1460,7 +1449,7 @@ range_list_intersects(struct range_list *list, struct range range,
 	sio_assert(range.start != range.end);
 
 	for (struct range_list *curr = list->next; curr != list;
-	    curr = curr->next) {
+	     curr = curr->next) {
 		if (range.start >= curr->range.end)
 			continue;
 		if (range.end <= curr->range.start)
@@ -1505,16 +1494,10 @@ range_list_remove(struct range_list *range)
 	/*
 	 * Insert code here to remove the range from the list it is in.
 	 */
-	// if (range->prev != NULL && range->next != NULL) {
-		// printf("range %p \n", range);
-		// printf("range prev %p \n", range->prev);
-		// printf("range prev next %p \n", range->prev->next);
-		// printf("range next %p \n", range->next);
-		(range->prev)->next = range->next;
-		(range->next)->prev = range->prev;
-		// range->prev = NULL;
-		// range->next = NULL;
-	// }
+	// Remove the range from its list by setting its prev and next pointers
+	// to point to each other.
+	(range->prev)->next = range->next;
+	(range->next)->prev = range->prev;
 }
 
 /**
@@ -1530,18 +1513,8 @@ range_list_insert(struct range_list *list, struct range range)
 	struct range_list *curr, *next;
 
 	sio_assert(range.start != range.end);
-	
-	for (curr = list->next; curr != list; curr = curr->next) {
-		
-		///DEBUG
-		// printf("curr = %p \n", curr); 
-		// printf("curr->range = %p \n", &curr->range); 
-		// printf("list = %p \n", list); 
-		// printf("list->next = %p \n", list->next); 
 
-		// printf("range.end = %ld \n", range.end); 
-		// printf("curr->range.start = %ld \n", curr->range.start);
-	
+	for (curr = list->next; curr != list; curr = curr->next) {
 
 		if (range.end < curr->range.start)
 			break;
@@ -1564,27 +1537,26 @@ range_list_insert(struct range_list *list, struct range range)
 	range_list_insert_tail(range, curr);
 }
 
-///UNCOMMENT BELOW AFTER???
-// /**
-//  * @brief Prints the contents of a range list.
-//  *
-//  * @param list The range list to print.
-//  */
-// static void
-// range_list_print(struct range_list *list)
-// {
-// 	long i = 0;
-// 	for (struct range_list *curr = list->next; curr != list;
-// 	    curr = curr->next) {
-// 		sio_puts("Entry ");
-// 		sio_putl(i++);
-// 		sio_puts(": ");
-// 		sio_puthex(curr->range.start);
-// 		sio_puts("-");
-// 		sio_puthex(curr->range.end);
-// 		sio_puts("\n");
-// 	}
-// }
+/**
+ * @brief Prints the contents of a range list.
+ *
+ * @param list The range list to print.
+ */
+static void
+range_list_print(struct range_list *list)
+{
+	long i = 0;
+	for (struct range_list *curr = list->next; curr != list;
+	     curr = curr->next) {
+		sio_puts("Entry ");
+		sio_putl(i++);
+		sio_puts(": ");
+		sio_puthex(curr->range.start);
+		sio_puts("-");
+		sio_puthex(curr->range.end);
+		sio_puts("\n");
+	}
+}
 
 /**
  * @brief Initializes a file list.
@@ -1599,11 +1571,8 @@ file_list_init(struct file_list *list)
 	/*
 	 * Insert code here to initialize the file list.
 	 */
-	// Initialize the dummy head for circular doubly linked list.
-	// list = (struct file_list *)mm_malloc(sizeof(struct file_list));
-	// if (list == NULL)
-	// 	sio_error("mm_malloc file_list_init");
-	// list->file = NULL;
+	// Initialize the circular doubly linked list dummy head for the file
+	// list.
 	list->prev = list;
 	list->next = list;
 }
@@ -1620,8 +1589,13 @@ file_list_insert_tail(struct file_info *file, struct file_list *where)
 	/*
 	 * Insert code here to make file the predecessor of where.
 	 */
+	// Create a new file_list for "file".
 	struct file_list *newfile = mm_malloc(sizeof(struct file_list));
+	if (newfile == NULL)
+		sio_error("mm_malloc file_list_insert_tail");
 	newfile->file = file;
+
+	// Insert it to the tail of the list "where".
 	struct file_list *tail = where->prev;
 	where->prev = newfile;
 	tail->next = newfile;
@@ -1640,6 +1614,8 @@ file_list_remove(struct file_list *file)
 	/*
 	 * Insert code here to remove the file from the list it is in.
 	 */
+	// Remove the file from its list by setting its prev and next pointers
+	// to point to each other.
 	if (file->prev != NULL && file->next != NULL) {
 		(file->prev)->next = file->next;
 		(file->next)->prev = file->prev;
@@ -1686,27 +1662,26 @@ file_list_fill(struct file_list *files, int *file_cnt, int *maxfd)
 	}
 }
 
-///UNCOMMENT BELOW AFTER???
-// /**
-//  * @brief Prints the contents of a file list.
-//  *
-//  * @param list The file list to print.
-//  */
-// static void
-// file_list_print(struct file_list *list)
-// {
-// 	long i = 0;
-// 	for (struct file_list *curr = list->next; curr != list;
-// 	    curr = curr->next) {
-// 		sio_puts("Entry ");
-// 		sio_putl(i++);
-// 		sio_puts(" - name: ");
-// 		sio_puts(curr->file->name);
-// 		sio_puts(", fd: ");
-// 		sio_putl(curr->file->fd);
-// 		sio_puts("\n");
-// 	}
-// }
+/**
+ * @brief Prints the contents of a file list.
+ *
+ * @param list The file list to print.
+ */
+static void
+file_list_print(struct file_list *list)
+{
+	long i = 0;
+	for (struct file_list *curr = list->next; curr != list;
+	     curr = curr->next) {
+		sio_puts("Entry ");
+		sio_putl(i++);
+		sio_puts(" - name: ");
+		sio_puts(curr->file->name);
+		sio_puts(", fd: ");
+		sio_putl(curr->file->fd);
+		sio_puts("\n");
+	}
+}
 
 /**
  * @brief Opens a file with checkpointing support.
@@ -1765,7 +1740,7 @@ int
 ckpt_internal_close(int fd)
 {
 	for (struct file_list *curr = state->files.next; curr != &state->files;
-	    curr = curr->next) {
+	     curr = curr->next) {
 		if (curr->file->fd == fd) {
 			file_list_remove(curr);
 			mm_free(curr->file);
@@ -1792,7 +1767,7 @@ off_t
 ckpt_internal_lseek(int fd, off_t offset, int whence)
 {
 	for (struct file_list *curr = state->files.next; curr != &state->files;
-	    curr = curr->next) {
+	     curr = curr->next) {
 		if (curr->file->fd == fd) {
 			if (curr->file->flags & O_WRONLY)
 				sio_error("Cannot seek in writeable files");
@@ -1829,5 +1804,4 @@ ckpt_lookup_symbol(void **addrp, const char *symbol)
 			sio_error(error);
 		}
 	}
-
 }
