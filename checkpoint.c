@@ -144,7 +144,7 @@ static void range_list_insert_tail(struct range range, struct range_list *next);
 static bool range_list_intersects(struct range_list *list, struct range range,
     struct range *intersection);
 static void range_list_move(struct range_list *to, struct range_list *from);
-static void range_list_print(struct range_list *list);
+// static void range_list_print(struct range_list *list);
 static void range_list_remove(struct range_list *range);
 
 // File List Functions:
@@ -152,7 +152,7 @@ static void file_list_fill(struct file_list *files, int *file_cnt, int *maxfd);
 static void file_list_init(struct file_list *list);
 static void file_list_insert_tail(struct file_info *file,
     struct file_list				   *list);
-static void file_list_print(struct file_list *list);
+// static void file_list_print(struct file_list *list);
 static void file_list_remove(struct file_list *file);
 
 // Dynamic symbol lookup:
@@ -1537,6 +1537,7 @@ range_list_insert(struct range_list *list, struct range range)
 	range_list_insert_tail(range, curr);
 }
 
+#if 0
 /**
  * @brief Prints the contents of a range list.
  *
@@ -1557,6 +1558,7 @@ range_list_print(struct range_list *list)
 		sio_puts("\n");
 	}
 }
+#endif
 
 /**
  * @brief Initializes a file list.
@@ -1662,6 +1664,7 @@ file_list_fill(struct file_list *files, int *file_cnt, int *maxfd)
 	}
 }
 
+#if 0
 /**
  * @brief Prints the contents of a file list.
  *
@@ -1682,6 +1685,7 @@ file_list_print(struct file_list *list)
 		sio_puts("\n");
 	}
 }
+#endif
 
 /**
  * @brief Opens a file with checkpointing support.
